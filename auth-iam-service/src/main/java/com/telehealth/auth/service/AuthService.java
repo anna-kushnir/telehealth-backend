@@ -25,4 +25,6 @@ public interface AuthService {
     String getCurrentUserMfaFactor();
     Map<String, Object> enrollTotpForCurrentUser();
     void switchMfaFactor(String factor);
+    void initiatePasswordChange(String currentPassword, String newPassword);
+    void confirmPasswordChange(String newPassword, String otpCode);
 }

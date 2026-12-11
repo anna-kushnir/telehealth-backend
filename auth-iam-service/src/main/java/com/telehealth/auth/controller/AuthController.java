@@ -152,4 +152,24 @@ public class AuthController {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
     }
+
+    @PostMapping("/password/initiate")
+    public ResponseEntity<?> initiatePasswordChange(@RequestBody Map<String, String> request) {
+        try {
+            authService.initiatePasswordChange(request.get("currentPassword"), request.get("newPassword"));
+            return ResponseEntity.ok(Map.of("message", "Verification code sent to your email."));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/password/confirm")
+    public ResponseEntity<?> confirmPasswordChange(@RequestBody Map<String, String> request) {
+        try {
+            authService.confirmPasswordChange(request.get("newPassword"), request.get("otpCode"));
+            return ResponseEntity.ok(Map.of("message", "Password changed successfully."));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
 }

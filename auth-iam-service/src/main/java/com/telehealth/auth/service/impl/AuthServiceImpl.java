@@ -236,7 +236,34 @@ public class AuthServiceImpl implements AuthService {
         userRepository.save(user);
     }
 
-    // Admin12345!
+    @Override
+    @Transactional
+    public void initiatePasswordChange(String currentPassword, String newPassword) {
+        User user = getCurrentAuthenticatedUser();
+        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new IllegalArgumentException("Current password is incorrect.");
+        }
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new IllegalArgumentException("New password must be at least 6 characters.");
+        }
+        if (passwordEncoder.matches(newPassword, user.getPasswordHash())) {
+            throw new IllegalArgumentException("New password must differ from the current password.");
+        }
+        mfaOrchestrator.dispatchChallenge("EMAIL_OTP", user.getId().toString(), user.getEmail());
+    }
+
+    @Override
+    @Transactional
+    public void confirmPasswordChange(String newPassword, String otpCode) {
+        User user = getCurrentAuthenticatedUser();
+        mfaOrchestrator.verifyFactor("EMAIL_OTP", user.getId().toString(), otpCode);
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new IllegalArgumentException("New password must be at least 6 characters.");
+        }
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+    }
+
     private User getCurrentAuthenticatedUser() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         String token = (String) auth.getCredentials();
