@@ -96,7 +96,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public AuthResult loginUser(LoginRequest loginRequest, String dpopHeader) {
+    public AuthResult loginUser(LoginRequest loginRequest, String dpopHeader, String requestUri) {
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(loginRequest.getEmail(), loginRequest.getPassword()));
 
@@ -117,15 +117,16 @@ public class AuthServiceImpl implements AuthService {
 
         return AuthResult.builder()
                 .requires2fa(false)
-                .jwtResponse(generateJwtResponse(authentication, userDetails, dpopHeader, List.of("pwd")))
+                .jwtResponse(generateJwtResponse(authentication, userDetails, dpopHeader, requestUri, List.of("pwd")))
                 .build();
     }
 
     private JwtResponse generateJwtResponse(Authentication authentication,
                                             UserDetailsImpl userDetails,
                                             String dpopHeader,
+                                            String requestUri,
                                             List<String> amrMethods) {
-        String jwt = jwtUtils.generateDpopBoundToken(authentication, dpopHeader, amrMethods);
+        String jwt = jwtUtils.generateDpopBoundToken(authentication, dpopHeader, requestUri, amrMethods);
 
         List<String> roles = Objects.requireNonNull(userDetails).getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
@@ -142,7 +143,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional
-    public JwtResponse verify2faCode(Verify2faRequest verify2faRequest, String dpopHeader) {
+    public JwtResponse verify2faCode(Verify2faRequest verify2faRequest, String dpopHeader, String requestUri) {
         User user = userRepository.findByEmail(verify2faRequest.getEmail())
                 .orElseThrow(() -> new RuntimeException("Error: User is not found."));
 
@@ -158,7 +159,7 @@ public class AuthServiceImpl implements AuthService {
                 userDetails, null, userDetails.getAuthorities());
         SecurityContextHolder.getContext().setAuthentication(authentication);
 
-        return generateJwtResponse(authentication, userDetails, dpopHeader, List.of("pwd", verifiedAmr));
+        return generateJwtResponse(authentication, userDetails, dpopHeader, requestUri, List.of("pwd", verifiedAmr));
     }
 
     @Override

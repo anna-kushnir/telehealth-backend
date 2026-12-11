@@ -7,6 +7,7 @@ import com.telehealth.auth.dto.response.AuthResult;
 import com.telehealth.auth.dto.response.JwtResponse;
 import com.telehealth.auth.service.AuthService;
 import com.telehealth.auth.service.GdprErasureService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -37,29 +38,56 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> authenticateUser(@Valid @RequestBody LoginRequest loginRequest,
-                                              @RequestHeader(value = "DPoP") String dpopHeader) {
+                                              @RequestHeader(value = "DPoP") String dpopHeader,
+                                              HttpServletRequest request) {
         try {
-            AuthResult result = authService.loginUser(loginRequest, dpopHeader);
+            String requestUri = resolveExternalRequestUri(request);
+            AuthResult result = authService.loginUser(loginRequest, dpopHeader, requestUri);
             if (result.isRequires2fa()) {
                 return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("message", result.getMessage()));
             }
             return ResponseEntity.ok(result.getJwtResponse());
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Authentification failed: " + e.getMessage()));
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error",
+                    "Authentication failed: " + e.getMessage()));
         }
     }
 
     @PostMapping("/verify-2fa")
     public ResponseEntity<?> verify2faCode(@Valid @RequestBody Verify2faRequest verify2faRequest,
-                                           @RequestHeader(value = "DPoP") String dpopHeader) {
+                                           @RequestHeader(value = "DPoP") String dpopHeader,
+                                           HttpServletRequest request) {
         try {
-            JwtResponse jwtResponse = authService.verify2faCode(verify2faRequest, dpopHeader);
+            String requestUri = resolveExternalRequestUri(request);
+            JwtResponse jwtResponse = authService.verify2faCode(verify2faRequest, dpopHeader, requestUri);
             return ResponseEntity.ok(jwtResponse);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", e.getMessage()));
         }
+    }
+
+    private String resolveExternalRequestUri(HttpServletRequest request) {
+        String originalHost = request.getHeader("X-Original-Host");
+        String originalProto = request.getHeader("X-Original-Proto");
+        if (originalHost != null && !originalHost.isBlank()) {
+            String proto = (originalProto != null && !originalProto.isBlank()) ? originalProto : "http";
+            return proto + "://" + originalHost + request.getRequestURI();
+        }
+
+        String forwardedProto = request.getHeader("X-Forwarded-Proto");
+        String forwardedHost = request.getHeader("X-Forwarded-Host");
+        String forwardedPort = request.getHeader("X-Forwarded-Port");
+
+        if (forwardedProto != null && forwardedHost != null) {
+            if (forwardedPort != null && !forwardedHost.contains(":")
+                    && !"80".equals(forwardedPort) && !"443".equals(forwardedPort)) {
+                return forwardedProto + "://" + forwardedHost + ":" + forwardedPort + request.getRequestURI();
+            }
+            return forwardedProto + "://" + forwardedHost + request.getRequestURI();
+        }
+        return request.getRequestURL().toString();
     }
 
     @DeleteMapping("/account")

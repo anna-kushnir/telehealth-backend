@@ -10,19 +10,28 @@ spring:
         webmvc:
           routes:
             - id: auth-iam-service
-              uri: http://localhost:8081
+              uri: ${AUTH_SERVICE_URL:http://localhost:8081}
               predicates:
                 - Path=/api/v1/auth/**
+              filters:
+                - AddRequestHeader=X-Forwarded-Proto,http
+                - AddRequestHeader=X-Forwarded-Host,api-gateway:8080
 
             - id: appointments-service
-              uri: http://localhost:8082
+              uri: ${APPOINTMENTS_SERVICE_URL:http://localhost:8082}
               predicates:
                 - Path=/api/v1/appointments/**
+              filters:
+                - AddRequestHeader=X-Forwarded-Proto,http
+                - AddRequestHeader=X-Forwarded-Host,api-gateway:8080
 
             - id: profile-medical-service
-              uri: http://localhost:8083
+              uri: ${MEDICAL_SERVICE_URL:http://localhost:8083}
               predicates:
-                - Path=/api/v1/profiles/**, /api/v1/medical-records/**, /api/v1/consents/**
+                - Path=/api/v1/profiles/**,/api/v1/medical-records/**,/api/v1/consents/**
+              filters:
+                - AddRequestHeader=X-Forwarded-Proto,http
+                - AddRequestHeader=X-Forwarded-Host,api-gateway:8080
 
           globalcors:
             cors-configurations:
@@ -32,6 +41,7 @@ spring:
                   - GET
                   - POST
                   - PUT
+                  - PATCH
                   - DELETE
                   - OPTIONS
                 allowedHeaders: "*"

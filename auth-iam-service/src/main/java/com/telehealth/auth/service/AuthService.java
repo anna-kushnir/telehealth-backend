@@ -14,8 +14,8 @@ public interface AuthService {
 
     void registerUser(RegisterRequest registerRequest);
     UUID registerDoctorByAdmin(String email, String tempPassword);
-    AuthResult loginUser(LoginRequest loginRequest, String dpopHeader);
-    JwtResponse verify2faCode(Verify2faRequest verify2faRequest, String dpopHeader);
+    AuthResult loginUser(LoginRequest loginRequest, String dpopHeader, String requestUri);
+    JwtResponse verify2faCode(Verify2faRequest verify2faRequest, String dpopHeader, String requestUri);
     boolean isDoctorExists(UUID doctorId);
     List<Map<String, Object>> getAllPatients();
     void sendActionConfirmationOtp();
