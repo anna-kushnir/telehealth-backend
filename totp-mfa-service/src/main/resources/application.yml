@@ -5,6 +5,19 @@ spring:
   application:
     name: totp-mfa-service
 
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5434/totp_mfa_db}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:secretPassword}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+
 mfa:
   issuer: "PrivacyMesh-TeleHealth"
   internal-api-key: "telehealth-mfa-secret-key-2026"
+  encryption-master-key: ${MFA_ENCRYPTION_MASTER_KEY:TeleHealth-Totp-Master-Key-2026-Secure!}

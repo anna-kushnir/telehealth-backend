@@ -120,6 +120,13 @@ services:
     environment:
       TZ: Europe/Kyiv
       JAVA_TOOL_OPTIONS: "-Duser.timezone=Europe/Kyiv"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/totp_mfa_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: secretPassword
+      MFA_ENCRYPTION_MASTER_KEY: ${MFA_ENCRYPTION_MASTER_KEY:-TeleHealth-Totp-Master-Key-2026-Secure!}
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - telehealth-net
     restart: unless-stopped

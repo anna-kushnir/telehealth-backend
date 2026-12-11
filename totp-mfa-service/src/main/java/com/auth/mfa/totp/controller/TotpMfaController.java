@@ -2,6 +2,9 @@ package com.auth.mfa.totp.controller;
 
 import com.auth.mfa.totp.dto.request.EnrollRequest;
 import com.auth.mfa.totp.dto.request.VerifyRequest;
+import com.auth.mfa.totp.model.TotpCredential;
+import com.auth.mfa.totp.repository.TotpCredentialRepository;
+import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -12,12 +15,15 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/api/v1/factors/totp")
+@RequiredArgsConstructor
 public class TotpMfaController {
+
+    private final TotpCredentialRepository credentialRepository;
 
     @Value("${mfa.issuer}")
     private String issuer;
@@ -26,8 +32,6 @@ public class TotpMfaController {
     private String internalApiKey;
 
     private static final String BASE32_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-
-    private final Map<String, String> secretStore = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
 
     @PostMapping("/enroll")
@@ -39,7 +43,13 @@ public class TotpMfaController {
         }
 
         String secret = generateBase32Secret(20);
-        secretStore.put(request.getSubject(), secret);
+        TotpCredential credential = TotpCredential.builder()
+                .subject(request.getSubject())
+                .secret(secret)
+                .updatedAt(LocalDateTime.now())
+                .build();
+        credentialRepository.save(credential);
+
         String otpAuthUri = String.format("otpauth://totp/%s:%s?secret=%s&issuer=%s",
                 issuer, request.getAccountName(), secret, issuer);
 
@@ -58,9 +68,9 @@ public class TotpMfaController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", "Invalid MFA API key"));
         }
 
-        String secret = secretStore.get(request.getSubject());
-        if (secret == null || request.getCode() == null || !validateTotpCode(secret, request.getCode())) {
-            return ResponseEntity.badRequest().body(Map.of("verified", false, "error", "Invalid TOTP authenticator code"));
+        TotpCredential credential = credentialRepository.findById(request.getSubject()).orElse(null);
+        if (credential == null || request.getCode() == null || !validateTotpCode(credential.getSecret(), request.getCode())) {
+            return ResponseEntity.badRequest().body(Map.of("verified", false, "error", "Invalid or unconfigured TOTP authenticator code"));
         }
 
         return ResponseEntity.ok(Map.of("verified", true, "amr", "otp"));
