@@ -26,6 +26,12 @@ spring:
       username: neo4j
       password: secretPassword
 
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      group-id: profile-medical-gdpr-group
+      auto-offset-reset: earliest
+
 privacy-mesh:
   mfa-policies:
     profile-medical-service: MEDIUM

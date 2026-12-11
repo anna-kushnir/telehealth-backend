@@ -1,5 +1,9 @@
 package com.telehealth.auth.service.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.telehealth.auth.dto.GdprErasureEvent;
+import com.telehealth.auth.model.RoleName;
 import com.telehealth.auth.model.User;
 import com.telehealth.auth.repository.UserRepository;
 import com.telehealth.auth.service.AuthService;
@@ -7,9 +11,9 @@ import com.telehealth.auth.service.GdprErasureService;
 import kpi.kushnir.privacy.neo4j.UserIdentityRepository;
 import kpi.kushnir.privacy.security.PseudonymizedAuthentication;
 import lombok.RequiredArgsConstructor;
-//import org.springframework.kafka.core.KafkaTemplate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -17,6 +21,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -28,11 +33,12 @@ public class GdprErasureServiceImpl implements GdprErasureService {
     private static final String GDPR_TOPIC = "gdpr-erasure-events";
 
     private final UserRepository userRepository;
-//    private final KafkaTemplate<String, String> kafkaTemplate;
+    private final KafkaTemplate<String, String> kafkaTemplate;
     private final UserIdentityRepository userIdentityRepository;
     private final JwtDecoder jwtDecoder;
 
     private final AuthService authService;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
     @Transactional
@@ -61,6 +67,7 @@ public class GdprErasureServiceImpl implements GdprErasureService {
     }
 
     @Override
+    @Transactional
     public void executeErasureByAdmin(UUID targetUserId, String adminOtpCode) {
         authService.verifyActionOtpForCurrentUser(adminOtpCode);
         performCascadeErasure(targetUserId);
@@ -71,20 +78,40 @@ public class GdprErasureServiceImpl implements GdprErasureService {
                 .orElseThrow(() -> new RuntimeException("User not found in IAM database."));
         String realUserId = userUuid.toString();
 
+        String primaryRole = user.getRoles().stream()
+                .map(r -> r.getName().name())
+                .filter(name -> name.equals(RoleName.ROLE_DOCTOR.name()) ||
+                        name.equals(RoleName.ROLE_PATIENT.name()))
+                .findFirst()
+                .orElse(RoleName.ROLE_PATIENT.name());
+
+        List<String> pseudonyms = userIdentityRepository.findAllPseudonymsByRealUserId(realUserId);
+
         log.info("Deleting physical records for user {} from PostgreSQL...", userUuid);
         userRepository.delete(user);
 
         log.info("Erasing identity graph from Neo4j Privacy Vault for user {}...", realUserId);
         userIdentityRepository.permanentlyEraseUserIdentity(realUserId);
 
-        log.info("Publishing GDPR erasure event to Kafka topic '{}' for user {}...", GDPR_TOPIC, realUserId);
-//        kafkaTemplate.send(GDPR_TOPIC, realUserId).whenComplete((result, ex) -> {
-//            if (ex = null) {
-//                log.info("Successfully published GDPR event for user {}", realUserId);
-//            } else {
-//                log.error("Failed to publish GDPR event for user {}. Reason: {}", realUserId, ex.getMessage());
-//            }
-//        });
+        GdprErasureEvent event = GdprErasureEvent.builder()
+                .realUserId(realUserId)
+                .role(primaryRole)
+                .pseudonyms(pseudonyms)
+                .build();
+
+        try {
+            String payload = objectMapper.writeValueAsString(event);
+            log.info("Publishing GDPR erasure event to Kafka topic '{}' for user {}: {}", GDPR_TOPIC, realUserId, payload);
+            kafkaTemplate.send(GDPR_TOPIC, realUserId, payload).whenComplete((result, ex) -> {
+                if (ex == null) {
+                    log.info("Successfully published GDPR event for user {}", realUserId);
+                } else {
+                    log.error("Failed to publish GDPR event for user {}. Reason: {}", realUserId, ex.getMessage());
+                }
+            });
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Failed to serialize GDPR erasure event", e);
+        }
     }
 
     private String extractRealUserId() {

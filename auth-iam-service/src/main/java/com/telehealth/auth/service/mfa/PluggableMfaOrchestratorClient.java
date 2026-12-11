@@ -7,7 +7,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -21,6 +23,7 @@ public class PluggableMfaOrchestratorClient {
     private Map<String, ProviderConfig> providers = new HashMap<>();
 
     private final RestTemplate restTemplate = new RestTemplate();
+    private final ObjectMapper objectMapper;
 
     private HttpHeaders buildHeaders() {
         HttpHeaders headers = new HttpHeaders();
@@ -51,14 +54,29 @@ public class PluggableMfaOrchestratorClient {
 
         String url = config.getBaseUrl() + "/verify";
         Map<String, String> body = Map.of("subject", userId, "code", code);
-        ResponseEntity<Map> response = restTemplate.postForEntity(
-                url, new HttpEntity<>(body, buildHeaders()), Map.class
-        );
+        try {
+            ResponseEntity<Map> response = restTemplate.postForEntity(
+                    url, new HttpEntity<>(body, buildHeaders()), Map.class
+            );
 
-        if (response.getBody() == null || !Boolean.TRUE.equals(response.getBody().get("verified"))) {
-            throw new IllegalArgumentException("MFA verification failed.");
+            if (response.getBody() == null || !Boolean.TRUE.equals(response.getBody().get("verified"))) {
+                throw new IllegalArgumentException("MFA verification failed.");
+            }
+            return String.valueOf(response.getBody().get("amr"));
+        } catch (HttpStatusCodeException e) {
+            throw new IllegalArgumentException(extractFactorError(e, "Invalid or expired verification code."));
         }
-        return String.valueOf(response.getBody().get("amr"));
+    }
+
+    private String extractFactorError(HttpStatusCodeException e, String fallback) {
+        try {
+            Map<?, ?> errorBody = objectMapper.readValue(e.getResponseBodyAsString(), Map.class);
+            Object err = errorBody.get("error");
+            if (err != null && !err.toString().isBlank()) {
+                return err.toString();
+            }
+        } catch (Exception ignored) {}
+        return fallback;
     }
 
     public Map<String, Object> enrollTotp(String userId, String email) {

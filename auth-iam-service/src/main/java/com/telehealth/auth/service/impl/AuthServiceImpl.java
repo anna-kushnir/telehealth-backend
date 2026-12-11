@@ -40,7 +40,6 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
 
-//    private final KafkaTemplate<String, String> kafkaTemplate;
     private final UserIdentityRepository userIdentityRepository;
     private final PluggableMfaOrchestratorClient mfaOrchestrator;
 

@@ -1,9 +1,8 @@
-version: '3.8'
-
 services:
+  # ---------- INFRASTRUCTURE ----------
   postgres:
     image: postgres:15-alpine
-    container_name: telehealth-postgres
+    container_name: telehealth-db-postgres
     ports:
       - "5434:5432"
     environment:
@@ -12,11 +11,18 @@ services:
     volumes:
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - telehealth-net
     restart: unless-stopped
 
   neo4j:
     image: neo4j:5.11.0
-    container_name: telehealth-neo4j
+    container_name: telehealth-db-neo4j
     ports:
       - "7474:7474"
       - "7687:7687"
@@ -24,11 +30,18 @@ services:
       NEO4J_AUTH: neo4j/secretPassword
     volumes:
       - neo4j_data:/data
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:7474 || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - telehealth-net
     restart: unless-stopped
 
   vault:
     image: hashicorp/vault:1.15
-    container_name: telehealth-vault
+    container_name: telehealth-db-vault
     ports:
       - "8200:8200"
     environment:
@@ -36,30 +49,31 @@ services:
       VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
     cap_add:
       - IPC_LOCK
-    restart: unless-stopped
-
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.4.0
-    container_name: telehealth-zookeeper
-    ports:
-      - "2181:2181"
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - telehealth-net
     restart: unless-stopped
 
   kafka:
-    image: confluentinc/cp-kafka:7.4.0
+    image: apache/kafka:4.0.0
     container_name: telehealth-kafka
-    depends_on:
-      - zookeeper
     ports:
-      - "9092:9092"
+      - "19092:9092"
     environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:19092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    networks:
+      - telehealth-net
     restart: unless-stopped
 
   mailpit:
@@ -68,8 +82,169 @@ services:
     ports:
       - "1025:1025"   # SMTP
       - "8085:8025"   # Web UI
+    environment:
+      TZ: Europe/Kyiv
+    networks:
+      - telehealth-net
+    restart: unless-stopped
+
+  # ---------- PLUGGABLE MFA FACTORS ----------
+  email-otp-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: email-otp-service
+    container_name: telehealth-service-email-otp
+    ports:
+      - "8086:8086"
+    environment:
+      TZ: Europe/Kyiv
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=Europe/Kyiv"
+      SPRING_MAIL_HOST: mailpit
+    depends_on:
+      - mailpit
+    networks:
+      - telehealth-net
+    restart: unless-stopped
+
+  totp-mfa-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: totp-mfa-service
+    container_name: telehealth-service-totp-mfa
+    ports:
+      - "8087:8087"
+    environment:
+      TZ: Europe/Kyiv
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=Europe/Kyiv"
+    networks:
+      - telehealth-net
+    restart: unless-stopped
+
+  # ---------- BUSINESS LOGIC MICROSERVICES ----------
+  auth-iam-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: auth-iam-service
+    container_name: telehealth-service-auth-iam
+    ports:
+      - "8081:8081"
+    environment:
+      TZ: Europe/Kyiv
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=Europe/Kyiv"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/auth_db
+      SPRING_NEO4J_URI: bolt://neo4j:7687
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      DB_ENCRYPTION_KEY: Y62dfs6THD9p2dODH7SG3G6280aNdmKf
+      MFA_PROVIDERS_EMAIL_OTP_BASE_URL: http://email-otp-service:8086/api/v1/factors/email-otp
+      MFA_PROVIDERS_TOTP_BASE_URL: http://totp-mfa-service:8087/api/v1/factors/totp
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    networks:
+      - telehealth-net
+    restart: unless-stopped
+
+  appointments-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: appointments-service
+    container_name: telehealth-service-appointments
+    ports:
+      - "8082:8082"
+    environment:
+      TZ: Europe/Kyiv
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=Europe/Kyiv"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/appointments_db
+      SPRING_NEO4J_URI: bolt://neo4j:7687
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      AUTH_SERVICE_URL: http://auth-iam-service:8081
+      GATEWAY_URL: http://api-gateway:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    networks:
+      - telehealth-net
+    restart: unless-stopped
+
+  profile-medical-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: profile-medical-service
+    container_name: telehealth-service-profile-medical
+    ports:
+      - "8083:8083"
+    environment:
+      TZ: Europe/Kyiv
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=Europe/Kyiv"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/medical_db
+      SPRING_NEO4J_URI: bolt://neo4j:7687
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      AUTH_SERVICE_URL: http://auth-iam-service:8081
+      GATEWAY_URL: http://api-gateway:8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    networks:
+      - telehealth-net
+    restart: unless-stopped
+
+  # ---------- API GATEWAY ----------
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE_DIR: api-gateway
+    container_name: telehealth-service-api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Europe/Kyiv
+      JAVA_TOOL_OPTIONS: "-Duser.timezone=Europe/Kyiv"
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_0_ID: auth-iam-service
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_0_URI: http://auth-iam-service:8081
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_0_PREDICATES_0: Path=/api/v1/auth/**
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_1_ID: appointments-service
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_1_URI: http://appointments-service:8082
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_1_PREDICATES_0: Path=/api/v1/appointments/**
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_2_ID: profile-medical-service
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_2_URI: http://profile-medical-service:8083
+      SPRING_CLOUD_GATEWAY_SERVER_WEBMVC_ROUTES_2_PREDICATES_0: Path=/api/v1/profiles/**, /api/v1/medical-records/**, /api/v1/consents/**
+    depends_on:
+      - auth-iam-service
+      - appointments-service
+      - profile-medical-service
+    networks:
+      - telehealth-net
     restart: unless-stopped
 
 volumes:
   postgres_data:
   neo4j_data:
+
+networks:
+  telehealth-net:
+    name: telehealth-net
+    driver: bridge

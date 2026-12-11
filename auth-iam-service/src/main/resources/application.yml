@@ -27,10 +27,13 @@ spring:
       password: secretPassword
 
   kafka:
-    bootstrap-servers: localhost:9092
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
     producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+
 
 privacy-mesh:
   mfa-policies:
@@ -39,6 +42,10 @@ privacy-mesh:
 jwt:
   secret: G72H700492HSWMDL998601SLQOWEBXZ7V12B0839216TH6FD78H1D401
   expirationMs: 3600000
+
+admin:
+  email: "admin@telehealth.ua"
+  password: "Admin12345!"
 
 mfa:
   internal-api-key: "telehealth-mfa-secret-key-2026"

@@ -8,6 +8,7 @@ import com.telehealth.auth.repository.UserRepository;
 import kpi.kushnir.privacy.neo4j.UserIdentityNode;
 import kpi.kushnir.privacy.neo4j.UserIdentityRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -19,6 +20,11 @@ import java.util.Set;
 @RequiredArgsConstructor
 @SuppressWarnings("SpringJavaInjectionPointsAutowiringInspection")
 public class DataInitializer implements CommandLineRunner {
+
+    @Value("${admin.email}")
+    private String adminEmail;
+    @Value("${admin.password}")
+    private String adminPassword;
 
     private final RoleRepository roleRepository;
     private final UserRepository userRepository;
@@ -33,15 +39,13 @@ public class DataInitializer implements CommandLineRunner {
             }
         });
 
-        // TODO: take data from files not hardcoded
-        String adminEmail = "admin@telehealth.ua";
         if (!userRepository.existsByEmail(adminEmail)) {
             Role adminRole = roleRepository.findByName(RoleName.ROLE_ADMIN)
                     .orElseThrow(() -> new RuntimeException("Admin role not found"));
 
             User admin = User.builder()
                     .email(adminEmail)
-                    .passwordHash(passwordEncoder.encode("Admin12345!"))
+                    .passwordHash(passwordEncoder.encode(adminPassword))
                     .isActive(true)
                     .is2faEnabled(true)
                     .roles(Set.of(adminRole))

@@ -9,6 +9,7 @@ import com.telehealth.appointmentsservice.repository.AppointmentRepository;
 import com.telehealth.appointmentsservice.repository.TimeSlotRepository;
 import com.telehealth.appointmentsservice.service.AppointmentService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.HttpClientErrorException;
@@ -29,8 +30,11 @@ public class AppointmentServiceImpl implements AppointmentService {
     private final TimeSlotRepository timeSlotRepository;
     private final RestTemplate restTemplate;
 
+    @Value("${auth.service.url:http://localhost:8080}")
+    private String authServiceBaseUrl;
+
     private void checkDoctorExists(UUID doctorId) {
-        String authServiceUrl = "http://localhost:8080/api/v1/auth/doctors/" + doctorId + "/exists";
+        String authServiceUrl = authServiceBaseUrl + "/api/v1/auth/doctors/" + doctorId + "/exists";
         try {
             Boolean doctorExists = restTemplate.getForObject(authServiceUrl, Boolean.class);
             if (Boolean.FALSE.equals(doctorExists)) {
